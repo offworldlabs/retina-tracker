@@ -24,6 +24,17 @@ fragment, when the link is decided after the fragment was first reported. The
 history's `meta` is replaced on every event, so the next event carries it.
 `Track.to_dict` carries it too.
 
+They also carry `stitch_kind`: `"adsb"` or `"physics"` for a fragment linked to a
+predecessor, null for one that is not (unstitched, or the first of its chain).
+
+A physics link is decided up to about a minute after its later fragment began, by
+which time that fragment may have ended and will write nothing more. The tracker
+then writes one event for it with an empty `detections` delta and the frame's
+timestamp, so the change still reaches `events.jsonl` and the history's `meta`.
+
+Both stitches live in `retina_tracker/stitch.py`, which owns the chain state they
+share and never changes a track itself; the tracker applies what it returns.
+
 ## ADS-B stitching
 
 The first kind of stitch, and the one that joins zero-Doppler crossings for
@@ -81,14 +92,110 @@ fairforest B 1.29 km in 1 s (the stray label above), and on 11 October put a
 5-detection duplicate born during a 1 s gap in its aircraft's track into the
 same chain.
 
+## Physics stitching
+
+The second kind of stitch, and the one for aircraft without ADS-B: an ended
+fragment is linked to the fragment that continues it, from motion alone. It covers
+a blank crossing and a short dropout. A change of range rate over 100 m/s is left
+to anomaly detection, not stitched.
+
+### The rule
+
+For an ended fragment A and each fragment B that began after it (`Stitcher.decide`):
+
+1. **Candidates.** B's first detection within 45 s of A's last. A's last 10 s and
+   B's first 10 s each hold at least 6 detections. The delay jump is at most
+   0.6 km/s per second of gap plus 3 km. The range-rate change between A's end
+   and B's start is at most 100 m/s. A fragment whose interference fraction is
+   0.5 or more (built by a CW tone) is never a candidate.
+2. **Score.** One cubic range curve r(t) is fitted jointly to delay and range
+   rate (r') through both windows and compared with a cubic for each alone,
+   weighted by the filter's own measurement noise (docs/measurement-noise.md).
+   The extra misfit is the score, or the same after discarding the 2 detections
+   that fit worst, whichever is lower. A pair scoring at most 75 can be linked.
+3. **Assignment.** Among A's connected candidates, links are chosen one-to-one to
+   minimise the total score, where leaving a fragment unlinked costs 75. A takes
+   the partner that solution gives it.
+4. **Notch pass.** If A is still unlinked, it is linked to a B when exactly one B
+   meets it in delay somewhere in the gap (range rate free; chi-square 6.63, 1 dof)
+   and a straight range-rate path between them keeps every gap frame inside
+   blah2's blank, and no other pending fragment does the same with that B. This
+   is the one case where a fast change of velocity is joined: the blank explains
+   both the gap and the change. It needs the blank's half-width
+   (`radar.doppler_blank_hz`, read from blah2's `process.detection.minDoppler`);
+   unknown, the pass does nothing.
+
+### When it decides
+
+A is decided `MAX_GAP_S + FIT_WINDOW_S` (55 s) after its last detection, when every
+fragment that could continue it has started and has its first 10 s. Ended
+fragments are decided oldest first and each decision is final, so in a chain A, B,
+C the link A to B is made before B to C, and C names A.
+
+### Beside the ADS-B stitch
+
+ADS-B wins, and two different hexes are never joined. A physics link from A to B
+is only made when:
+
+- A has no successor yet, and B no predecessor;
+- nothing chains from B already, so no other fragment's `stitch_id` changes twice;
+- A and B do not both carry a hex (on `MIN_STITCH_LABELS` detections): different
+  hexes are two aircraft, and the same hex is the ADS-B stitch's decision.
+
+An unlabelled fragment can therefore be linked into a hex chain, or a hexed
+fragment the ADS-B stitch left as a chain head onto an unlabelled one. When a
+physics link extends a hex chain, that hex's latest fragment becomes B, so a later
+fragment of the aircraft continues the chain from B rather than forking from A.
+
+### Measured
+
+Chosen on the October collection: jn1 (213 MHz, 4.2 days), fairforest B
+(213 MHz, 3 days, CW interferer) and jn2 (545 MHz, 44 h), scored against ADS-B.
+A fragment's aircraft is the hex on at least half its detections; a looser
+"two labels" truth miscounts interferer fragments that pick up stray labels.
+
+| Rule | Correct links | Wrong links | Recall jn1 | Recall ffb |
+| --- | --- | --- | --- | --- |
+| Cubic misfit <= 75, one candidate each side (first design) | 1,463 | 1 | 0.87 | 0.67 |
+| Timing alone: one ends, one starts within 10 s, plausible velocity | 743 | 110 | 0.50 | 0.33 |
+| Delay continuous, range rate free (any manoeuvre) | 1,274 | 91 | 0.82 | 0.56 |
+| Classical track segment association, process noise across the gap | 1,444-1,562 | 3-14 | 0.85-0.87 | 0.66-0.72 |
+| This rule | 1,741 | 1 | 0.96 | 0.81 |
+
+Recall is over consecutive fragments of one hex with a gap of at most 45 s that
+are candidates at all. jn2 had too few labelled aircraft to score (3 correct, 0
+wrong). The one wrong link is two aircraft on one delay-Doppler curve 6 km apart,
+which a single node cannot tell apart from motion; the ADS-B veto blocks it live.
+Timing alone fails on a busy node because something ends and something starts
+within seconds of each other all the time: on fairforest B a third of such pairs
+under 10 s are different aircraft. Assignment instead of refusing ambiguous pairs
+and the two-detection discard each added links without a wrong one and without a
+tuned constant; the threshold of 75 is unchanged from the first design. The
+literature reviewed (track segment association: Yeom, Kirubarajan and Bar-Shalom
+2004; Zhang and Bar-Shalom 2011; Raghu et al. 2018) works the same way, and none
+of it joins on timing alone.
+
+Replaying the same events through `Stitcher` itself, deciding each fragment as it
+becomes ready rather than over the whole dataset at once, gave 413 correct and 0
+wrong on jn1, 1,346 and 1 on fairforest B, 3 and 0 on jn2: the same as the
+experiment within 18 links. With the ADS-B stitch running too, physics made 1,287
+links, almost all between fragments that carry no hex: labelled pairs are the
+ADS-B stitch's. Three days of fairforest B replayed in 6.5 s.
+
+Against the links the live ADS-B stitch made, 1,851 physics links were the same
+link, 149 (7% of the fragment ends both had a say on) disagreed and are left to
+ADS-B, and 1,204 joined fragments neither of which was in any ADS-B chain. Of the
+ADS-B links with a gap under 45 s that physics did not make, 1,265 involved a
+fragment with fewer than 6 detections in its window.
+
 ## Not yet done
 
-- **retina-gui** does not read `stitch_id`. It draws one row, colour and line per
-  track id, so a chain still shows as its fragments until it groups by
-  `stitch_id` and breaks the line between them.
-- **Physics stitching**, joining fragments with no ADS-B, such as an aircraft
-  without a transponder crossing the blank or a hard manoeuvre. Evidence for
-  joining two confirmed tracklets under constant jerk is in
-  docs/zero-doppler-blank.md. To be designed.
+- **Physics links in the outside store.** A fragment that has already been
+  stored when its physics link is decided keeps its old `stitch_id` there.
+- **A live soak** on field nodes, the verification the rule was chosen for.
+- **UHF.** jn2 is the only UHF node and had too few labelled aircraft to score
+  the physics stitch.
+- **Fragments with fewer than 6 detections in a window**, the largest group the
+  physics stitch cannot judge.
 - `Tracker._merge_tracks` (5 s, 5 km, 50 Hz) still merges dead tracks in the
   internal archive, which no consumer reads. It predates stitching.

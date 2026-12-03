@@ -82,6 +82,7 @@ class TrackEventWriter:
         adsb_hex=None,
         adsb_initialized=False,
         stitch_id=None,
+        stitch_kind=None,
         is_anomalous=False,
         max_velocity_ms=0.0,
         anomaly_types=None,
@@ -97,6 +98,7 @@ class TrackEventWriter:
         event = {
             "track_id": track_id,
             "stitch_id": stitch_id or track_id,
+            "stitch_kind": stitch_kind,
             "adsb_hex": adsb_hex,
             "adsb_initialized": adsb_initialized,
             "timestamp": timestamp,

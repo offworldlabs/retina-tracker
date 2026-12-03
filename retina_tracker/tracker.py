@@ -31,7 +31,7 @@ from .config import (
 )
 from .interference import DopplerOccupancy
 from .kalman import KalmanFilter, delay_noise_scale, doppler_to_range_rate
-from .stitch import Stitcher
+from .stitch import FIT_WINDOW_S, Stitcher, snapshot
 from .track import Track, TrackState
 
 MERGE_WINDOW_MS = 5000
@@ -295,7 +295,7 @@ class Tracker:
             track = self.tracks[track_idx]
             det = detections[det_idx]
             track.update(det, timestamp, frame=self.frame_count)
-            track.stitch_id = self.stitcher.adsb(track)
+            self._stitch(track)
             if self.innovation_writer:
                 self.innovation_writer.write_residual(track.id, timestamp, track, det)
             if track.state_status == TrackState.COASTING:
@@ -316,6 +316,7 @@ class Tracker:
                         track,
                         adsb_hex=track.adsb_hex,
                         stitch_id=track.stitch_id or track.id,
+                        stitch_kind=track.stitch_kind,
                         adsb_initialized=track.adsb_initialized,
                         max_velocity_ms=track.max_velocity_ms,
                         shadow_fraction=track.shadow_fraction(),
@@ -330,6 +331,7 @@ class Tracker:
                         detections_window,
                         adsb_hex=track.adsb_hex,
                         stitch_id=track.stitch_id or track.id,
+                        stitch_kind=track.stitch_kind,
                         adsb_initialized=track.adsb_initialized,
                         max_velocity_ms=track.max_velocity_ms,
                         shadow_fraction=track.shadow_fraction(),
@@ -346,7 +348,8 @@ class Tracker:
             promoted = track.promote_if_ready()
             if promoted:
                 track.id = Track._generate_id(timestamp)
-                track.stitch_id = self.stitcher.adsb(track)
+                self._stitch(track)
+                self.stitcher.started(track.id, track.birth_timestamp, track)
                 if self.event_writer:
                     _det_n = min(track.n_associated, self.detection_window)
                     if _lazy_write:
@@ -357,6 +360,7 @@ class Tracker:
                             track,
                             adsb_hex=track.adsb_hex,
                             stitch_id=track.stitch_id or track.id,
+                            stitch_kind=track.stitch_kind,
                             adsb_initialized=track.adsb_initialized,
                             max_velocity_ms=track.max_velocity_ms,
                         )
@@ -371,6 +375,7 @@ class Tracker:
                             detections_list,
                             adsb_hex=track.adsb_hex,
                             stitch_id=track.stitch_id or track.id,
+                            stitch_kind=track.stitch_kind,
                             adsb_initialized=track.adsb_initialized,
                             max_velocity_ms=track.max_velocity_ms,
                         )
@@ -400,6 +405,11 @@ class Tracker:
 
         self._initiate_tracklets(timestamp)
 
+        for track in self.tracks:
+            if track.id and self.stitcher.wants_head(track.id):
+                if timestamp - track.birth_timestamp >= FIT_WINDOW_S * 1000:
+                    self.stitcher.head(snapshot(track, head=True))
+
         deleted_tracks = [t for t in self.tracks if t.should_delete()]
         # Before the merge below, which can fold a later track into one that
         # died this frame and would report the sum as the track that died.
@@ -409,7 +419,10 @@ class Tracker:
             # what makes "never confirmed" a settled answer instead of a
             # not-yet.
             track.retired = True
-            self.stitcher.ended(track.id, track.adsb_hex)
+            if track.id:
+                if self.stitcher.wants_head(track.id):
+                    self.stitcher.head(snapshot(track, head=True))
+                self.stitcher.ended(snapshot(track, head=False))
             if track.state_status == TrackState.ACTIVE or track.n_associated >= M_THRESHOLD():
                 self.all_tracks.append(track)
             if track.id and self.retire_sink is not None:
@@ -417,6 +430,8 @@ class Tracker:
         self.tracks = [t for t in self.tracks if not t.should_delete()]
 
         self.stitcher.prune(timestamp)
+        for link in self.stitcher.decide(timestamp):
+            self._apply_physics_link(link, timestamp)
 
         # Entries older than the merge window can no longer be paired, so they
         # leave the O(window²) merge working set — but they stay reportable via
@@ -673,7 +688,8 @@ class Tracker:
                 track.state[2] = doppler_to_range_rate(doppler_velocity)
 
                 track.id = Track._generate_id(timestamp)
-                track.stitch_id = self.stitcher.adsb(track)
+                self._stitch(track)
+                self.stitcher.started(track.id, track.birth_timestamp, track)
 
                 if self.event_writer:
                     detections_list = track.get_recent_detections(n=track.n_observations)
@@ -684,11 +700,40 @@ class Tracker:
                         detections_list,
                         adsb_hex=track.adsb_hex,
                         stitch_id=track.stitch_id or track.id,
+                        stitch_kind=track.stitch_kind,
                         adsb_initialized=track.adsb_initialized,
                         max_velocity_ms=track.max_velocity_ms,
                         shadow_fraction=track.shadow_fraction(),
                         interference_fraction=track.interference_fraction(),
                     )
+
+    def _stitch(self, track):
+        track.stitch_id = self.stitcher.adsb(track)
+        if track.stitch_kind is None and track.stitch_id not in (None, track.id):
+            track.stitch_kind = "adsb"
+
+    def _apply_physics_link(self, link, timestamp):
+        """Carry a physics link onto its later fragment. One that has already ended writes an event with no new
+        detections, so the change still reaches events.jsonl and the history. See docs/stitching.md."""
+        track = link.ref
+        if track is None:
+            return
+        track.stitch_id = link.stitch_id
+        track.stitch_kind = "physics"
+        if track.retired and self.event_writer:
+            self.event_writer.write_event(
+                track.id,
+                timestamp,
+                track.n_associated,
+                [],
+                adsb_hex=track.adsb_hex,
+                stitch_id=track.stitch_id,
+                stitch_kind=track.stitch_kind,
+                adsb_initialized=track.adsb_initialized,
+                max_velocity_ms=track.max_velocity_ms,
+                shadow_fraction=track.shadow_fraction(),
+                interference_fraction=track.interference_fraction(),
+            )
 
     def _merge_tracks(self):
         if len(self.all_tracks) < 2:
