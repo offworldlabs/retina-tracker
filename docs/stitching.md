@@ -28,8 +28,9 @@ history's `meta` is replaced on every event, so the next event carries it.
 
 The first kind of stitch, and the one that joins zero-Doppler crossings for
 cooperative aircraft: fragments carrying the same ICAO hex are one aircraft.
-`Tracker._stitch` decides it once per fragment, the first time the fragment is
-confirmed and carries its hex on at least `MIN_STITCH_LABELS` = 2 detections.
+`Stitcher.adsb` (`retina_tracker/stitch.py`) decides it once per fragment, the
+first time the fragment is confirmed and carries its hex on at least
+`MIN_STITCH_LABELS` = 2 detections.
 It links to that hex's latest fragment if:
 
 - that fragment's last detection came before this fragment's first, so the two
