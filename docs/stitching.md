@@ -30,7 +30,10 @@ predecessor, null for one that is not (unstitched, or the first of its chain).
 A physics link is decided up to about a minute after its later fragment began, by
 which time that fragment may have ended and will write nothing more. The tracker
 then writes one event for it with an empty `detections` delta and the frame's
-timestamp, so the change still reaches `events.jsonl` and the history's `meta`.
+timestamp, so the change still reaches `events.jsonl` and the history's `meta`. If
+it went beyond ±300 Hz, the outside store's record of it is updated too
+(docs/outside-store.md), so a stored fragment reads the same whichever stitch
+linked it.
 
 Both stitches live in `retina_tracker/stitch.py`, which owns the chain state they
 share and never changes a track itself; the tracker applies what it returns.
@@ -190,8 +193,6 @@ fragment with fewer than 6 detections in its window.
 
 ## Not yet done
 
-- **Physics links in the outside store.** A fragment that has already been
-  stored when its physics link is decided keeps its old `stitch_id` there.
 - **A live soak** on field nodes, the verification the rule was chosen for.
 - **UHF.** jn2 is the only UHF node and had too few labelled aircraft to score
   the physics stitch.

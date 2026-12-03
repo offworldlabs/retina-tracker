@@ -83,6 +83,8 @@ SELECT id, run, track_id, stitch_id, adsb_hex, birth_ms, last_ms, stored_ms,
 FROM records WHERE id < ? ORDER BY id DESC LIMIT ?
 """
 NO_ID_ABOVE = 2**63 - 1
+FIND = "SELECT id, payload FROM records WHERE run = ? AND track_id = ?"
+RESTITCH = "UPDATE records SET stitch_id = ?, bytes = ?, payload = ? WHERE id = ?"
 
 
 class _Unusable(Exception):
@@ -181,6 +183,7 @@ class OutsideStore:
         self._disk_free = disk_free or (lambda: _disk_free(path))
         self.free_bytes = None
         self._pending = deque()
+        self._restitch = deque()
         self._lock = threading.Lock()
         self._db_lock = threading.Lock()
         self.n_queued = 0
@@ -190,6 +193,7 @@ class OutsideStore:
         self.n_rolled = 0
         self.n_skipped = 0
         self.n_too_long = 0
+        self.n_restitched = 0
         self.error = None
         self._db = None
 
@@ -216,6 +220,23 @@ class OutsideStore:
             self._pending.append(item)
             self.n_queued += 1
 
+    def restitch(self, run_id, track_id, stitch_id):
+        """Carry a stitch decided after retirement onto the track's record. Never touches disk and never raises.
+
+        A record still queued takes it at once; one already written is updated on the writer thread. A track that
+        was never stored matches nothing.
+        """
+        with self._lock:
+            for item in self._pending:
+                if item["run"] == run_id and item["track_id"] == track_id:
+                    item["stitch_id"] = stitch_id
+                    self.n_restitched += 1
+                    return
+            if self.error is not None or len(self._restitch) >= MAX_PENDING:
+                self.n_dropped += 1
+                return
+            self._restitch.append((run_id, track_id, stitch_id))
+
     # ── Writer thread ──────────────────────────────────────────
 
     def open(self):
@@ -234,22 +255,54 @@ class OutsideStore:
     def flush(self, force=False):
         """Write each queued record whose neighbour window has settled, or every one when forced. Returns the count.
 
-        Opens the store first if it is not open yet. While it is disabled, queued records are dropped and counted.
+        Then carries each queued restitch onto its written record. Opens the store first if it is not open yet.
+        While it is disabled, queued records and restitches are dropped and counted.
         """
         if not self.open():
             with self._lock:
-                self.n_dropped += len(self._pending)
+                self.n_dropped += len(self._pending) + len(self._restitch)
                 self._pending.clear()
+                self._restitch.clear()
             return 0
         written = 0
         while True:
             released = self.history.released_ms()
             with self._lock:
                 if not self._pending or not (force or self._settled(self._pending[0], released)):
-                    return written
+                    break
                 item = self._pending.popleft()
             if self._store(item):
                 written += 1
+        self._apply_restitches()
+        return written
+
+    def _apply_restitches(self):
+        while True:
+            with self._lock:
+                if not self._restitch:
+                    return
+                run_id, track_id, stitch_id = self._restitch.popleft()
+            try:
+                if self._update_stitch(run_id, track_id, stitch_id):
+                    with self._lock:
+                        self.n_restitched += 1
+            except Exception as e:
+                self._fail(f"could not restitch track {run_id}/{track_id}", e)
+
+    def _update_stitch(self, run_id, track_id, stitch_id):
+        """Rewrite one record's stitch_id in its column and its payload, which must agree. False if it is not held."""
+        with self._db_lock:
+            db = self._db
+            if db is None:
+                raise sqlite3.OperationalError(self.error or "store is closed")
+            row = db.execute(FIND, (run_id, track_id)).fetchone()
+            if row is None:
+                return False
+            record = json.loads(zlib.decompress(row[1]))
+            record["stitch_id"] = stitch_id
+            payload = zlib.compress(json.dumps(record, separators=(",", ":")).encode("utf-8"), COMPRESS_LEVEL)
+            db.execute(RESTITCH, (stitch_id, len(payload), payload, row[0]))
+        return True
 
     def _settled(self, item, released):
         if released is not None and released >= item["last_ms"] + MARGIN_MS:
@@ -455,6 +508,7 @@ class OutsideStore:
                 "rolled": self.n_rolled,
                 "skipped": self.n_skipped,
                 "too_long": self.n_too_long,
+                "restitched": self.n_restitched,
                 "max_bytes": self.max_bytes,
                 "min_free_bytes": self.min_free_bytes,
                 "free_bytes": self.free_bytes,
