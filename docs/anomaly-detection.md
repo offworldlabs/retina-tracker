@@ -79,6 +79,14 @@ The proposal under discussion, in order:
    more acceleration than any airframe should become an anomaly candidate, not
    two unrelated tracks.
 
+What stitching guarantees today (docs/stitching.md): no physics link implies a
+range-rate change over 100 m/s, or over 20 m/s² across its gap. Pairs needing
+more stay two fragments. That cap is where stitching stops, not a physical
+bound: ADS-B aircraft reached 1.8 g across a link, and geometry near the
+transmitter or receiver raises bistatic acceleration further. A link asserts
+motion nobody observed, so a link is not evidence about the motion inside its
+gap, in either direction.
+
 Validation: false alarms counted per aircraft-hour on ADS-B-verified ordinary
 traffic from every node, and detections measured by injecting synthetic
 supersonic and high-g targets into real recorded frames.

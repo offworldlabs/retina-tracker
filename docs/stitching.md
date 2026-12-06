@@ -101,8 +101,8 @@ same chain.
 
 The second kind of stitch, and the one for aircraft without ADS-B: an ended
 fragment is linked to the fragment that continues it, from motion alone. It covers
-a blank crossing and a short dropout. A change of range rate over 100 m/s is left
-to anomaly detection, not stitched.
+a blank crossing and a short dropout. A change of range rate over 100 m/s, or
+faster than 20 m/s² across the gap, is left to anomaly detection, not stitched.
 
 ### The rule
 
@@ -111,7 +111,9 @@ For an ended fragment A and each fragment B that began after it (`Stitcher.decid
 1. **Candidates.** B's first detection within 45 s of A's last. A's last 10 s and
    B's first 10 s each hold at least 6 detections. The delay jump is at most
    0.6 km/s per second of gap plus 3 km. The range-rate change between A's end
-   and B's start is at most 100 m/s. A fragment whose interference fraction is
+   and B's start is at most 100 m/s, and at most 20 m/s² times the gap
+   (`MAX_ACCEL_KM_S2`, about 2 g of bistatic range acceleration; see "Implied
+   acceleration" below). A fragment whose interference fraction is
    0.5 or more (built by a CW tone) is never a candidate.
 2. **Score.** One cubic range curve r(t) is fitted jointly to delay and range
    rate (r') through both windows and compared with a cubic for each alone,
@@ -124,9 +126,11 @@ For an ended fragment A and each fragment B that began after it (`Stitcher.decid
 4. **Notch pass.** If A is still unlinked, it is linked to a B when exactly one B
    meets it in delay somewhere in the gap (range rate free; chi-square 6.63, 1 dof)
    and a straight range-rate path between them keeps every gap frame inside
-   blah2's blank, and no other pending fragment does the same with that B. This
-   is the one case where a fast change of velocity is joined: the blank explains
-   both the gap and the change. It needs the blank's half-width
+   blah2's blank, and no other pending fragment does the same with that B. The
+   gap must hold at least one frame: a gap under one second has none, so the
+   blank cannot explain it. This is the one case where a change of velocity the
+   cubic cannot fit is joined, because the blank explains both the gap and the
+   change; the candidate caps above still apply. It needs the blank's half-width
    (`radar.doppler_blank_hz`, read from blah2's `process.detection.minDoppler`);
    unknown, the pass does nothing.
 
@@ -225,6 +229,49 @@ truth comes from. On jn1 their median bistatic delay is 5 km and Doppler 34 Hz,
 against 21 km and 57 Hz for the ADS-B-confirmed joins, and they fit the joint
 cubic less closely (median score 11 against 4). The 0 wrong measured on
 aircraft with ADS-B does not carry over to them unexamined.
+
+### Implied acceleration
+
+A link asserts motion across a gap nobody observed. A wrong link with a large
+change of range rate in a short gap would read downstream as an impossible
+manoeuvre, so on 6 December 2026 every link was measured for the change of range
+rate it implies across its gap, divided by the gap. Six datasets were replayed:
+jn1, fairforest B and jn2 from October, and both soak nodes.
+
+On ADS-B-confirmed links the largest was 1.81 g (2,151 continuation links, 5
+over 1 g) and on the notch pass 0.87 g (44 links). The notch pass had a hole: a
+gap under one second holds no frame, so "every gap frame inside the blank" was
+true of an empty set, and any two fragments meeting in delay were joined with up
+to 100 m/s of change. Live, it joined 72 fragment pairs with no hex, 13 of them
+implying over 3 g and up to 17 g, most within 5 km of bistatic delay, and 14
+whose Doppler never came near the blank (for example -134 Hz then -249 Hz half a
+second later).
+
+Requiring a gap frame and capping the change at 20 m/s² times the gap:
+
+| | Before | After |
+| --- | --- | --- |
+| Live physics links without a hex | 1,750 | 1,726 |
+| Of those, notch links | 72 | 49 |
+| Notch links over 1 g / over 3 g | 27 / 13 | 9 / 0 |
+| Largest implied acceleration, any live link | 17.3 g | 2.0 g |
+| ADS-B-confirmed links (wrong) | 2,196 (1) | 2,194 (1) |
+| Labelled blank crossings joined (of 1,050) | 807 | 807 |
+
+The two confirmed links lost were one-second dropouts far from the blank (-22 to
+-24 Hz, 75 to 74 Hz) that the old notch pass joined for the wrong reason. Every
+labelled blank crossing ends as it did before. Gap frames are still counted by
+truncation, as when the rule was chosen: counting by rounding cost 21 labelled
+crossings, because timing jitter then adds the frame just before B, whose
+straight-line range rate lies just outside the blank. Scripts and results:
+`data/calibration/validate/scripts-jumps/anomaly_risk.py`, `out-risk/` and
+`out-risk-before/`.
+
+The same check scored the continuation rule where the unlabelled links sit. Every
+live link without a hex falls in a delay and Doppler range holding at least 30
+ADS-B-confirmed links; 76% are within 10 km of bistatic delay, where 790 confirmed
+links had 1 wrong. Of 1,833 candidate pairs between two different aircraft, 3
+passed the score, all within 10 km.
 
 ## Not yet done
 
