@@ -37,6 +37,7 @@ def event_size():
             {
                 "track_id": "250618-000000",
                 "stitch_id": "250618-000000",
+                "stitch_kind": None,
                 "adsb_hex": None,
                 "adsb_initialized": False,
                 "timestamp": 1718747750000,

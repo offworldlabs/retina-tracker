@@ -66,6 +66,7 @@ class Track:
     def __init__(self, detection, timestamp, kf, frame=0, config=None):
         self.id = None
         self.stitch_id = None
+        self.stitch_kind = None
         # Before state_status: its setter latches ever_confirmed.
         self.ever_confirmed = False
         self.retired = False
@@ -451,6 +452,7 @@ class Track:
         return {
             "id": self.id,
             "stitch_id": self.stitch_id or self.id,
+            "stitch_kind": self.stitch_kind,
             "adsb_hex": self.adsb_hex,
             "adsb_initialized": self.adsb_initialized,
             "state_status": self.state_status.name,

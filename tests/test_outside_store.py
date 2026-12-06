@@ -422,6 +422,62 @@ def test_a_failing_write_is_counted_and_never_raises(tmp_path, monkeypatch):
     assert store.stats()["failed"] == 1
 
 
+# ── Stitches decided after retirement ─────────────────────────
+
+
+def stored_stitch_ids(store):
+    [summary] = store.records()
+    return summary["stitch_id"], store.record(summary["id"])["stitch_id"]
+
+
+def test_a_stitch_decided_while_the_record_is_queued_is_stored_with_it(tmp_path):
+    store = make_store(tmp_path)
+    store.retire(FakeTrack("261203-000002"), "run")
+    store.restitch("run", "261203-000002", "261203-000001")
+    store.flush(force=True)
+    assert stored_stitch_ids(store) == ("261203-000001", "261203-000001")
+    assert store.stats()["restitched"] == 1
+
+
+def test_a_stitch_decided_after_the_record_was_written_updates_its_column_and_payload(tmp_path):
+    store = make_store(tmp_path)
+    store.retire(FakeTrack("261203-000002"), "run")
+    store.flush(force=True)
+    assert stored_stitch_ids(store) == ("261203-000002", "261203-000002")
+    store.restitch("run", "261203-000002", "261203-000001")
+    store.flush()
+    assert stored_stitch_ids(store) == ("261203-000001", "261203-000001")
+    assert (store.stats()["restitched"], store.stats()["failed"]) == (1, 0)
+
+
+def test_a_stitch_for_a_track_never_stored_changes_nothing(tmp_path):
+    store = make_store(tmp_path)
+    fill(store, 0, 1)
+    store.restitch("run", "261203-00FFFF", "261203-000001")
+    store.restitch("other-run", "261114-000000", "261203-000001")
+    store.flush()
+    assert stored_stitch_ids(store)[0] == "261114-000000"
+    assert (store.stats()["restitched"], store.stats()["failed"]) == (0, 0)
+
+
+def test_a_physics_link_reaches_the_record_of_a_fragment_stored_before_it_was_decided(tmp_path):
+    tracker, _, store = make_pipeline(tmp_path)
+    rr = doppler_to_range_rate(-FAST)
+
+    def frame(i, seen):
+        dets = [{"delay": 30.0 + rr * i * FRAME_MS / 1000.0, "doppler": -FAST, "snr": 15.0}] if seen else []
+        tracker.process_frame(dets, i * FRAME_MS)
+
+    for i in range(160):
+        frame(i, i < 40 or 56 <= i < 80)
+        if i == 100:
+            assert store.flush(force=True) == 2
+    store.flush()
+    first, second = sorted(store.records(), key=lambda r: r["birth_ms"])
+    assert second["stitch_id"] == first["track_id"] == first["stitch_id"]
+    assert store.record(second["id"])["stitch_id"] == first["track_id"]
+
+
 def test_a_track_cleared_from_the_history_is_stored_as_incomplete(tmp_path):
     tracker, history, store = make_pipeline(tmp_path)
     fly(tracker, 0, 20, FAST, after=12)

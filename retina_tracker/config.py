@@ -39,6 +39,7 @@ def load_blah2_config(blah2_config_path):
             "dopplerMax": ambiguity.get("dopplerMax"),
             "delayMin": ambiguity.get("delayMin"),
             "delayMax": ambiguity.get("delayMax"),
+            "minDoppler": (config.get("process", {}).get("detection", {}) or {}).get("minDoppler"),
         }
         found = {k: v for k, v in found.items() if v is not None}
         location = config.get("location") or {}
@@ -277,6 +278,11 @@ def DOPPLER_MIN_HZ():
 
 def DOPPLER_MAX_HZ():
     return _get_param("radar", "doppler_max")
+
+
+def DOPPLER_BLANK_HZ():
+    """Half-width of blah2's zero-Doppler blank, process.detection.minDoppler; None when nobody has said."""
+    return _get_param("radar", "doppler_blank_hz")
 
 
 def ordered_bounds(lo, hi):

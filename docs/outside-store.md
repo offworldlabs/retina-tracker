@@ -57,6 +57,15 @@ A record is written once `DetectionHistory.released_ms()` reaches the last detec
 margin, or `MAX_WAIT_S` (60 s) after it was queued, whichever comes first. The second case is a
 feed that stopped: the record is written with what the history holds.
 
+**A stitch decided later.** The physics stitch links a fragment up to about a minute after it
+began (docs/stitching.md), so a short fragment can retire, and even be written, before its link
+exists. The tracker then calls `restitch(run_id, track_id, stitch_id)` for it, again only queuing on
+the frame thread. A record still queued takes the new `stitch_id` at once; a written one has it
+rewritten by the writer thread after that pass's records, in both its `stitch_id` column and its
+payload, which must agree. Track ids are one length, so the payload stays the same size within
+compression noise. A track that was never stored matches no record and nothing changes. A stored
+fragment therefore reads the same whichever stitch linked it, and whenever.
+
 ## What a record holds
 
 | Field | Meaning |
@@ -187,6 +196,7 @@ must never stop the tracker starting.
 | --- | --- |
 | Disk at the floor | The oldest records are deleted to make room, so the file does not grow. With nothing left to delete the record is skipped and counted (`skipped`) |
 | Writer slower than retirements | The queue holds `MAX_PENDING` (1,000) tracks. Past that, `retire` drops and counts (`dropped`) rather than growing |
+| Writer slower than restitches | A second queue holds up to `MAX_PENDING` restitches. Past that, or while the store is disabled, `restitch` drops and counts (`dropped`); the record keeps the `stitch_id` it was written with |
 | Summary or write raises | Counted (`failed`), logged, the next record goes ahead. The writer thread catches everything so it never dies |
 | Power loss mid-write | The transaction is lost whole. SQLite's WAL replays committed records at the next open |
 | File corrupt when opened (`SQLITE_CORRUPT`, `SQLITE_NOTADB`, `quick_check` not ok) | Moved to `outside_tracks.sqlite.bad` (one slot, replacing any older one) and a fresh store started. Never a crash loop |
@@ -202,7 +212,8 @@ bounded) and `/outside` answers 503 "outside store opening". If opening fails, w
 is counted as dropped.
 
 `/health` carries `outside`: `state` (`opening`, `open` or `disabled`), `error`, `pending`,
-`queued`, `written`, `dropped`, `failed`, `rolled`, `skipped`, `too_long`, `records`,
+`queued`, `written`, `dropped`, `failed`, `rolled`, `skipped`, `too_long`, `restitched` (records
+given a stitch decided after retirement), `records`,
 `payload_bytes` (compressed record payloads), `used_bytes` (pages in use, what the cap applies to),
 `file_bytes` (the whole database file, free pages included), `max_bytes`, `min_free_bytes`, and
 `free_bytes` (the free space seen at the last write, null before one).
