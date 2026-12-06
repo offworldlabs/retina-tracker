@@ -715,8 +715,8 @@ class Tracker:
     def _apply_physics_link(self, link, timestamp):
         """Carry a physics link onto its later fragment.
 
-        One that has already ended writes an event with no new detections and tells the outside store, so the change
-        still reaches every record of it. See docs/stitching.md.
+        It writes an event with no new detections at once, because the fragment may never detect again, and one that has
+        ended tells the outside store, so the change still reaches every record of it. See docs/stitching.md.
         """
         track = link.ref
         if track is None:
@@ -725,7 +725,7 @@ class Tracker:
         track.stitch_kind = "physics"
         if track.retired and track.n_outside and self.retire_sink is not None:
             self.retire_sink.restitch(self.run_id, track.id, track.stitch_id)
-        if track.retired and self.event_writer:
+        if self.event_writer:
             self.event_writer.write_event(
                 track.id,
                 timestamp,

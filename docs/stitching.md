@@ -28,12 +28,14 @@ They also carry `stitch_kind`: `"adsb"` or `"physics"` for a fragment linked to 
 predecessor, null for one that is not (unstitched, or the first of its chain).
 
 A physics link is decided up to about a minute after its later fragment began, by
-which time that fragment may have ended and will write nothing more. The tracker
-then writes one event for it with an empty `detections` delta and the frame's
-timestamp, so the change still reaches `events.jsonl` and the history's `meta`. If
-it went beyond ±300 Hz, the outside store's record of it is updated too
-(docs/outside-store.md), so a stored fragment reads the same whichever stitch
-linked it.
+which time that fragment may have stopped detecting and will write nothing more,
+whether it has ended or is still coasting. The tracker therefore writes one event
+for it as soon as the link is decided, with an empty `detections` delta and the
+frame's timestamp, so the change still reaches `events.jsonl` and the history's
+`meta`. If the fragment has ended and went beyond ±300 Hz, the outside store's
+record of it is updated too (docs/outside-store.md), so a stored fragment reads
+the same whichever stitch linked it. One still alive is stored with its link when
+it ends.
 
 Both stitches live in `retina_tracker/stitch.py`, which owns the chain state they
 share and never changes a track itself; the tracker applies what it returns.
@@ -191,11 +193,45 @@ ADS-B, and 1,204 joined fragments neither of which was in any ADS-B chain. Of th
 ADS-B links with a gap under 45 s that physics did not make, 1,265 involved a
 fragment with fewer than 6 detections in its window.
 
+### Live soak
+
+Run on jn1 (213 MHz) and jn2 (545 MHz) from 3 to 6 December 2026, 70 hours each,
+with both stitches live. Live physics links are almost all between fragments
+with no hex, because ADS-B wins wherever a hex is present, so accuracy was
+measured by replaying the soak's events through `Stitcher` with ADS-B off and
+scoring against the same trusted truth as above.
+
+| Node | Fragments | Correct links | Wrong links | Recall | Physics links made live |
+| --- | --- | --- | --- | --- | --- |
+| jn1 | 3,702 | 417 | 0 | 0.95 (404 of 426) | 309 |
+| jn2 | 1,625 | 16 | 0 | 1.00 (15 of 15) | 161 |
+
+Recall uses the October definition (0.96 on jn1 then). Of jn1's 22 misses, 15
+fit worse than the threshold allows (scores 80 to 2,200) and 7 lost the
+assignment to another fragment. Replaying the soak with both stitches on, deciding
+at the same moments the tracker does, reproduces every link the nodes made, ADS-B
+and physics, with none extra and none missing. No fragment's `stitch_id` changed
+twice and no physics link joined two hexes. Tracker memory held at 93-102 MB once
+the 4 h history had filled.
+
+The soak found one fault, fixed since: a link decided while its later fragment was
+coasting, or in that fragment's last detection frame, was never written, because
+the empty-delta event was only written for a fragment that had already ended. That
+was 10 of jn1's 309 links and 4 of jn2's 161; the chain read A to C with B left
+out.
+
+The fragments the live stitch joins without any hex are not the population the
+truth comes from. On jn1 their median bistatic delay is 5 km and Doppler 34 Hz,
+against 21 km and 57 Hz for the ADS-B-confirmed joins, and they fit the joint
+cubic less closely (median score 11 against 4). The 0 wrong measured on
+aircraft with ADS-B does not carry over to them unexamined.
+
 ## Not yet done
 
-- **A live soak** on field nodes, the verification the rule was chosen for.
-- **UHF.** jn2 is the only UHF node and had too few labelled aircraft to score
-  the physics stitch.
+- **UHF.** jn2 is the only UHF node; the soak gave 16 scorable links, all
+  correct, still too few to call.
+- **Close, slow objects without ADS-B.** Most of what the physics stitch joins
+  live has no truth to score against (see the soak above).
 - **Fragments with fewer than 6 detections in a window**, the largest group the
   physics stitch cannot judge.
 - `Tracker._merge_tracks` (5 s, 5 km, 50 Hz) still merges dead tracks in the

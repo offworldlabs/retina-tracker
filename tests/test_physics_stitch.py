@@ -249,6 +249,21 @@ def test_an_aircraft_without_adsb_across_a_gap_is_one_chain_even_after_its_secon
     assert last["detections"] == [] and last["stitch_id"] == first.id and last["stitch_kind"] == "physics"
 
 
+@pytest.mark.parametrize("last_frame", [147, 149])
+def test_a_link_decided_after_the_second_fragment_stopped_detecting_is_still_written(last_frame):
+    recorder = Recorder()
+    tracker = Tracker(event_writer=recorder)
+    fly(tracker, 0, 40)
+    first = tracker.tracks[0]
+    quiet(tracker, 40, 56)
+    fly(tracker, 56, last_frame + 1)
+    second = next(t for t in tracker.tracks if t is not first)
+    quiet(tracker, last_frame + 1, 220)
+    assert second.stitch_id == first.id and second.stitch_kind == "physics"
+    last = [e for e in recorder.events if e["track_id"] == second.id][-1]
+    assert last["stitch_id"] == first.id and last["stitch_kind"] == "physics"
+
+
 def test_an_adsb_link_is_marked_as_one():
     recorder = Recorder()
     tracker = Tracker(event_writer=recorder)
