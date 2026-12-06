@@ -196,6 +196,22 @@ def test_a_manoeuvre_too_fast_for_the_blank_to_explain_is_not_linked():
     assert decide(s, a) == []
 
 
+def test_a_gap_with_no_frame_in_it_is_never_explained_by_the_blank():
+    s = Stitcher()
+    rr_a, rr_b = float(doppler_to_range_rate(-40.0)), float(doppler_to_range_rate(-46.0))
+    a = fragment("A", frames(0, 10), line(20.0, rr_a))
+    b = fragment("B", frames(10.5, 20.5), line(20.0 + rr_a * 10.25, rr_b, t0=10.25))
+    follow(s, a, b)
+    assert decide(s, a) == []
+
+
+def test_a_crossing_that_needs_more_than_the_acceleration_cap_is_not_linked():
+    s = Stitcher()
+    a, b = crossing(32.0, gap_s=1.5)
+    follow(s, a, b)
+    assert decide(s, a) == []
+
+
 def test_the_notch_rule_is_off_while_the_blank_is_unknown():
     configure(blank=None)
     s = Stitcher()

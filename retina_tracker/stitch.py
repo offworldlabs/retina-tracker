@@ -24,6 +24,7 @@ MAX_GAP_S = 45.0
 JUMP_KM_PER_S = 0.6
 JUMP_KM = 3.0
 MAX_DRR_KM_S = 0.1
+MAX_ACCEL_KM_S2 = 0.02
 THRESHOLD = 75.0
 DROP = 2
 MANOEUVRE_THRESHOLD = 6.63
@@ -284,7 +285,7 @@ class Stitcher:
         ca, cva, xa, _ = _fit([A])
         cb, cvb, xb, _ = _fit([B])
         rr_a, rr_b = float(_gv(ta) @ ca), float(_gv(tb) @ cb)
-        if abs(rr_b - rr_a) > MAX_DRR_KM_S:
+        if abs(rr_b - rr_a) > min(MAX_DRR_KM_S, MAX_ACCEL_KM_S2 * gap_s):
             return None
         _, _, xj, res = _fit([A, B])
         full = xj - xa - xb
@@ -300,14 +301,17 @@ class Stitcher:
 
     @staticmethod
     def _outside_blank(rr_a, rr_b, ta, gap_s):
-        """Gap frames whose straight range-rate path from A to B lies beyond the blank; None if it is unknown."""
+        """Gap frames whose straight range-rate path from A to B lies beyond the blank.
+
+        None when the blank cannot explain the gap: the blank is unknown, or the gap holds no frame at all.
+        """
         blank = DOPPLER_BLANK_HZ()
         if blank is None:
             return None
         frame = CPI_S()
         n = int(np.floor(gap_s / frame + 1e-9)) - 1
         if n <= 0:
-            return 0
+            return None
         ts = ta + frame * np.arange(1, n + 1)
         rr = rr_a + (rr_b - rr_a) * (ts - ta) / gap_s
         return int(np.sum(np.abs(range_rate_to_doppler(rr)) > blank))
