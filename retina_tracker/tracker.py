@@ -29,6 +29,7 @@ from .config import (
     get_config,
     ordered_bounds,
 )
+from .anomaly import AnomalyDetector
 from .interference import DopplerOccupancy
 from .kalman import KalmanFilter, delay_noise_scale, doppler_to_range_rate
 from .stitch import FIT_WINDOW_S, Stitcher, snapshot
@@ -81,6 +82,7 @@ class Tracker:
         max_pending_classification_frames=MAX_PENDING_CLASSIFICATION_FRAMES,
         innovation_writer=None,
         retire_sink=None,
+        anomaly_writer=None,
     ):
         self.kf = KalmanFilter()
         self.tracks = []
@@ -102,6 +104,7 @@ class Tracker:
         self.innovation_writer = innovation_writer
         # Optional. Told about every confirmed track as it is deleted; must not block or raise. docs/outside-store.md.
         self.retire_sink = retire_sink
+        self.anomalies = AnomalyDetector(anomaly_writer)
         self._max_pending_frames = max_pending_classification_frames
         self._pending_classification = deque()
         # Sized from the capture config at construction, because that is when
@@ -128,6 +131,7 @@ class Tracker:
         self.tracks = []
         self.all_tracks = []
         self.stitcher.clear()
+        self.anomalies.clear()
         self.completed_tracks.clear()
         self.last_timestamp = None
         self._pending_classification.clear()
@@ -404,6 +408,7 @@ class Tracker:
                     landed_in[i] = new_track
 
         self._initiate_tracklets(timestamp)
+        self.anomalies.observe(self.tracks, timestamp)
 
         for track in self.tracks:
             if track.id and self.stitcher.wants_head(track.id):

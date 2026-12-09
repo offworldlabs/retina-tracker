@@ -127,6 +127,12 @@ neighbouring detections in `outside_tracks.sqlite` beside the `-s` events file, 
 `--outside-max-mb` (256) with the oldest dropped first. Read it from the control surface with
 `GET /outside` and `GET /outside/<id>`. See [docs/outside-store.md](docs/outside-store.md).
 
+### Anomaly flags (`--anomalies`)
+
+A first-draft detector for testing flags high speed and rapid acceleration from Doppler. With
+`--anomalies <path>`, each flag is one JSON line, appended across restarts; the events file still
+carries `is_anomalous: false` and `anomaly_types: []`. See [docs/anomaly-detection.md](docs/anomaly-detection.md).
+
 ### Tracks JSON (`-o` flag)
 
 Complete track history for offline analysis.

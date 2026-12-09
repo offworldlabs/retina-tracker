@@ -179,6 +179,7 @@ def run_tcp_server(
     history_window_s=WINDOW_S,
     history_max_points=MAX_POINTS,
     innovation_writer=None,
+    anomaly_writer=None,
     coverage_state_path=None,
     outside_store_path=None,
     outside_max_bytes=OUTSIDE_MAX_BYTES,
@@ -196,6 +197,7 @@ def run_tcp_server(
         history_window_s: How much of the recent past to keep in memory
         history_max_points: Hard ceiling per detection class, whatever the rate
         innovation_writer: InnovationWriter for R/Q calibration, or None
+        anomaly_writer: AnomalyWriter for anomaly flags, or None
         coverage_state_path: Where the coverage wedge is saved across restarts, or None for memory only
         outside_store_path: SQLite file for tracks that went beyond +/-300 Hz, or None for no store
         outside_max_bytes: Stored payload size past which the oldest records are dropped
@@ -227,6 +229,7 @@ def run_tcp_server(
         detection_sink=history,
         innovation_writer=innovation_writer,
         retire_sink=outside,
+        anomaly_writer=anomaly_writer,
     )
     start_pruner(history)
 

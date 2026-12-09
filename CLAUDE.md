@@ -138,6 +138,7 @@ Tests are located in the `tests/` directory:
 - `test_stitching.py` - Linking an ADS-B aircraft's fragments into one chain by `stitch_id` (`docs/stitching.md`)
 - `test_physics_stitch.py` - Linking fragments with no ADS-B from motion alone, and its precedence beside the ADS-B stitch (`docs/stitching.md`)
 - `test_coverage.py` - The ADS-B-proven coverage wedge, its arcs and endpoints (`docs/coverage-wedge.md`)
+- `test_anomaly.py` - First-draft anomaly flags: high speed and rapid acceleration from Doppler, steps between tracks, and the appending log (`docs/anomaly-detection.md`)
 - `test_outside_store.py` - Tracks beyond ±300 Hz kept on disk with every detection around them: trigger, settling, neighbours, roll-over, corruption, the schema 1 fixture, stitches decided after retirement and the routes (`docs/outside-store.md`)
 
 All tests must pass before committing.
@@ -148,7 +149,7 @@ All tests must pass before committing.
 - **Tracking**: Multi-hypothesis tracking algorithms
 - **Data Fusion**: Track-to-track association and merging
 - **Kalman Filter**: State estimation with delay-Doppler measurements
-- **Anomaly Detection**: Removed while it is rebuilt; see `docs/anomaly-detection.md`
+- **Anomaly Detection**: First draft for testing: high speed and rapid acceleration from Doppler, flags logged on the node only; see `docs/anomaly-detection.md`
 
 ## Configuration
 

@@ -15,7 +15,7 @@ from .config import (
     load_config,
     set_config,
 )
-from .output import InnovationWriter, TrackEventWriter
+from .output import AnomalyWriter, InnovationWriter, TrackEventWriter
 from .outside import MAX_BYTES as OUTSIDE_MAX_BYTES
 from .server import run_tcp_server
 from .tracker import UNBOUNDED_ARCHIVE, Tracker
@@ -51,7 +51,9 @@ def load_detections(filepath):
     return []
 
 
-def process_detections(detections_file, event_writer=None, detection_window=20, innovation_writer=None):
+def process_detections(
+    detections_file, event_writer=None, detection_window=20, innovation_writer=None, anomaly_writer=None
+):
     """Process all detections and generate tracks."""
     output = sys.stderr if event_writer and event_writer._is_stdout else sys.stdout
 
@@ -65,6 +67,7 @@ def process_detections(detections_file, event_writer=None, detection_window=20, 
         config=get_config(),
         max_completed_tracks=UNBOUNDED_ARCHIVE,
         innovation_writer=innovation_writer,
+        anomaly_writer=anomaly_writer,
     )
 
     for i, frame in enumerate(detection_frames):
@@ -225,6 +228,12 @@ def main():
         "Off unless given: the events file records what was associated, not what "
         "the filter predicted beforehand, and only the difference constrains either.",
     )
+    parser.add_argument(
+        "--anomalies",
+        type=str,
+        help="Output file for anomaly flags, one line each, appended across restarts. Off unless given; flags "
+        "never reach the events file (docs/anomaly-detection.md).",
+    )
     parser.add_argument("-c", "--config", type=str, help="Path to configuration file (default: config.yaml)")
     parser.add_argument(
         "--blah2-config",
@@ -326,6 +335,14 @@ def main():
             backup_count=OUTPUT_BACKUP_COUNT(),
         )
 
+    anomaly_writer = None
+    if args.anomalies:
+        anomaly_writer = AnomalyWriter(
+            args.anomalies,
+            max_bytes=OUTPUT_MAX_BYTES(),
+            backup_count=OUTPUT_BACKUP_COUNT(),
+        )
+
     if args.tcp:
         run_tcp_server(
             host=args.tcp_host,
@@ -338,6 +355,7 @@ def main():
             history_window_s=args.history_window,
             history_max_points=args.history_max_points,
             innovation_writer=innovation_writer,
+            anomaly_writer=anomaly_writer,
             coverage_state_path=coverage_state_path(args),
             outside_store_path=outside_store_path(args),
             outside_max_bytes=args.outside_max_mb * 1024 * 1024,
@@ -348,12 +366,15 @@ def main():
             event_writer=event_writer,
             detection_window=args.detection_window,
             innovation_writer=innovation_writer,
+            anomaly_writer=anomaly_writer,
         )
 
         if event_writer:
             event_writer.close()
         if innovation_writer:
             innovation_writer.close()
+        if anomaly_writer:
+            anomaly_writer.close()
 
         save_tracks(tracker, args.output)
 

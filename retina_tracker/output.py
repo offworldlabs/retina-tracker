@@ -29,6 +29,8 @@ class TrackEventWriter:
     Set max_bytes to 0 to disable rotation. stdout output is never rotated.
     """
 
+    MODE = "w"
+
     def __init__(self, output_file, max_bytes=DEFAULT_MAX_BYTES, backup_count=DEFAULT_BACKUP_COUNT):
         self.max_bytes = max_bytes
         self.backup_count = backup_count
@@ -43,7 +45,8 @@ class TrackEventWriter:
         else:
             self.path = output_file
             # Long-lived handle, released by close(); not a context-manager case.
-            self.output = open(output_file, "w")  # noqa: SIM115
+            self.output = open(output_file, self.MODE)  # noqa: SIM115
+            self.bytes_written = self.output.tell()
             self._is_stdout = False
 
     def _new_detections(self, track_id, detections):
@@ -188,4 +191,17 @@ class InnovationWriter(TrackEventWriter):
             "s_diag": [float(residual.S[0][0]), float(residual.S[1][1])],
             "nis": residual.nis,
         }
+        self._write_line(json.dumps(record) + "\n")
+
+
+class AnomalyWriter(TrackEventWriter):
+    """Writes one line per anomaly flag (docs/anomaly-detection.md). Off unless a path is given.
+
+    Inherits the size bound, but appends across restarts where the events file truncates: a flag is evidence,
+    and a restart must not erase it.
+    """
+
+    MODE = "a"
+
+    def write_flag(self, record):
         self._write_line(json.dumps(record) + "\n")
