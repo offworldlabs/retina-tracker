@@ -23,15 +23,27 @@ on:
         type: string
         default: "false"
 
+env:
+  IMAGE: ghcr.io/offworldlabs/retina-tracker
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}  # native runner per arch, no QEMU
     permissions: { contents: read, packages: write }
 
     steps:
       - uses: actions/checkout@v4
-
-      - uses: docker/setup-qemu-action@v3
 
       - uses: docker/setup-buildx-action@v3
 
@@ -41,78 +53,89 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build retina-tracker
+      - name: Build and load retina-tracker
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/arm64
-          push: false
+          platforms: ${{ matrix.platform }}
           load: true
           tags: retina-tracker:${{ inputs.tag }}
-          cache-from: type=registry,ref=ghcr.io/offworldlabs/retina-tracker:cache
-          cache-to: type=registry,ref=ghcr.io/offworldlabs/retina-tracker:cache,mode=max
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.arch }},mode=max
           labels: |
             org.opencontainers.image.source=${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
 
-      - name: Export image to tarball
-        run: docker save retina-tracker:${{ inputs.tag }} -o /tmp/retina-tracker.tar
-
-      - name: Upload image artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: retina-tracker-image
-          path: /tmp/retina-tracker.tar
-          retention-days: 1
-
-  test:
-    needs: build
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: docker/setup-qemu-action@v3  # needed: image is linux/arm64, runner is x86
-
-      - name: Download retina-tracker image
-        uses: actions/download-artifact@v4
-        with:
-          name: retina-tracker-image
-          path: /tmp
-
-      - name: Load image
-        run: |
-          docker load -i /tmp/retina-tracker.tar
-          echo "Loaded images:"
-          docker images | grep ${{ inputs.tag }}
-
       - name: Run unit tests inside the image
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          docker run --rm --entrypoint sh retina-tracker:${{ inputs.tag }} -c '
+          docker run --rm --entrypoint sh "retina-tracker:$TAG" -c '
             pip install --no-cache-dir pytest &&
             pytest -q
           '
 
-  publish:
-    needs: test
+      - name: Push retina-tracker by digest
+        id: push
+        if: ${{ inputs.publish == 'true' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Export digest
+        if: ${{ inputs.publish == 'true' }}
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        if: ${{ inputs.publish == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
     if: ${{ inputs.publish == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: { contents: read, packages: write }
 
     steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download image
-        uses: actions/download-artifact@v4
-        with:
-          name: retina-tracker-image
-          path: /tmp
-
-      - name: Load and push retina-tracker
+      - name: Push multi-arch retina-tracker manifest
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          docker load -i /tmp/retina-tracker.tar
-          docker tag retina-tracker:${{ inputs.tag }} ghcr.io/offworldlabs/retina-tracker:${{ inputs.tag }}
-          docker push ghcr.io/offworldlabs/retina-tracker:${{ inputs.tag }}
+          refs=()
+          for digest in *; do refs+=("$IMAGE@sha256:$digest"); done
+          test "${#refs[@]}" -eq 2
+          docker buildx imagetools create -t "$IMAGE:$TAG" "${refs[@]}"
+          docker buildx imagetools inspect "$IMAGE:$TAG"
